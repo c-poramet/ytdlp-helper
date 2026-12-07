@@ -44,8 +44,9 @@
             <div class="batch-link" id="batchLink" hidden>
               <div class="field-label">Match this link to a track</div>
               <select id="trackSelect" class="text-in" aria-label="Track to link"></select>
-              <button class="btn-primary" id="linkTrackBtn" type="button" disabled>Assign link</button>
-              <p class="hint" id="matchStatus" aria-live="polite">Upload a list and paste a YouTube link.</p>
+              <button class="btn-primary" id="linkTrackBtn" type="button" disabled>Assign to selected track</button>
+              <p class="match-status" id="matchStatus" role="status" aria-live="polite">Upload a list and paste a YouTube link.</p>
+              <div id="matchSuggestions" class="match-suggestions" hidden></div>
             </div>
 
             <div class="panel-title spaced">2 · Options</div>
@@ -97,15 +98,47 @@
               <div class="batch-head">
                 <div>
                   <div class="panel-title">Track list</div>
-                  <p class="hint" id="batchSummary">Upload a TXT or CSV file with one track per row.</p>
+                  <p class="hint" id="batchSummary">Upload a TXT or CSV list of songs.</p>
                 </div>
                 <label class="btn-secondary upload-label" for="trackFile">Upload list</label>
-                <input id="trackFile" type="file" accept=".txt,.csv,text/plain,text/csv" />
+                <input id="trackFile" type="file" accept=".txt,.csv,text/plain,text/csv" aria-label="Upload a TXT or CSV track list" />
               </div>
+              <section class="csv-preview" id="csvPreview" aria-labelledby="csvPreviewTitle" hidden>
+                <div class="csv-preview-head">
+                  <div>
+                    <div class="panel-title" id="csvPreviewTitle">Review CSV import</div>
+                    <p class="hint" id="csvPreviewSummary"></p>
+                  </div>
+                  <button class="icon-btn" id="cancelCsvPreview" type="button" aria-label="Cancel CSV import">✕</button>
+                </div>
+                <div class="csv-mapping">
+                  <label class="csv-map-field">Song title<select id="csvTitleColumn" class="text-in"></select></label>
+                  <label class="csv-map-field">Artist (helps distinguish duplicate titles)<select id="csvArtistColumn" class="text-in"></select></label>
+                </div>
+                <div class="csv-table-wrap">
+                  <table class="csv-table">
+                    <thead id="csvPreviewHead"></thead>
+                    <tbody id="csvPreviewRows"></tbody>
+                  </table>
+                </div>
+                <div class="csv-preview-actions">
+                  <button class="btn-secondary" id="cancelCsvImport" type="button">Cancel</button>
+                  <button class="btn-primary" id="importCsvBtn" type="button">Import tracks</button>
+                </div>
+              </section>
               <div class="batch-actions">
                 <button class="btn-secondary" id="clearListBtn" type="button">Clear list</button>
                 <button class="btn-primary" id="copyBatchBtn" type="button" disabled>Copy command for linked tracks</button>
               </div>
+              <div class="track-tools">
+                <input id="trackSearch" class="text-in" type="search" placeholder="Search songs, artists, or URLs…" aria-label="Search tracks" />
+                <select id="trackFilter" class="text-in" aria-label="Filter tracks">
+                  <option value="all">All tracks</option>
+                  <option value="pending">Needs URL</option>
+                  <option value="linked">Linked</option>
+                </select>
+              </div>
+              <p class="track-result-count" id="trackResultCount" aria-live="polite"></p>
               <pre class="cmd batch-command" id="batchCommand" aria-live="polite"></pre>
               <div class="track-list" id="trackList" aria-live="polite"></div>
             </div>

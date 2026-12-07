@@ -72,7 +72,8 @@ const TEMPLATES = [
 const S = {
   rules: {}, custom: '', preset: 'best', flags: new Set(), removed: [], url: '', scale: 1,
   batchMode: false, batchTracks: [], pendingUrl: '', selectedTrackId: '', lastLookupUrl: '',
-  lookupToken: 0, matchStatus: 'Upload a list and paste a YouTube link.'
+  lookupToken: 0, matchStatus: 'Upload a list and paste a YouTube link.', matchState: 'idle',
+  matchSuggestions: [], csvDraft: null, lookupTitle: '', keepMatchStatusOnClear: false
 };
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem('ytg:' + k)); } catch { return null; } },
@@ -231,28 +232,77 @@ function renderBatch() {
   const linked = tracks.filter(t => t.url).length;
   $('batchSummary').textContent = tracks.length
     ? `${linked} of ${tracks.length} tracks linked${tracks.length > linked ? ` · ${tracks.length - linked} still need a URL` : ' · list complete'}`
-    : 'Upload a TXT or CSV file with one track per row.';
+    : 'Upload a TXT or CSV list of songs.';
   $('batchCommand').textContent = batchCommand();
   $('copyBatchBtn').disabled = linked === 0;
   $('trackSelect').innerHTML = tracks.length
-    ? tracks.map(t => `<option value="${esc(String(t.id))}" ${String(t.id) === String(S.selectedTrackId) ? 'selected' : ''}>${esc(t.title)}${t.url ? ' · linked' : ''}</option>`).join('')
+    ? tracks.map(t => `<option value="${esc(String(t.id))}" ${String(t.id) === String(S.selectedTrackId) ? 'selected' : ''}>${esc([t.title, t.artist].filter(Boolean).join(' — '))}${t.url ? ' · linked' : ''}</option>`).join('')
     : '<option value="">Upload a track list first</option>';
   $('trackSelect').disabled = !tracks.length;
-  $('linkTrackBtn').disabled = !S.pendingUrl || !S.selectedTrackId || !tracks.length;
+  $('linkTrackBtn').disabled = !S.pendingUrl || !S.selectedTrackId || !tracks.length || !!S.csvDraft;
   $('matchStatus').textContent = S.matchStatus;
+  $('matchStatus').dataset.state = S.matchState;
+  $('matchSuggestions').hidden = !S.matchSuggestions.length;
+  $('matchSuggestions').innerHTML = S.matchSuggestions.length
+    ? `<div class="suggestion-heading"><span class="attention-mark">!</span><div><b>Needs your attention</b><span>Choose the right song before adding this link.</span></div></div>
+       <div class="suggestion-list">${S.matchSuggestions.map(({ track, score }) => `<button class="match-suggestion" type="button" data-suggest="${esc(String(track.id))}">
+         <span class="suggestion-track"><b>${esc(track.title)}</b>${track.artist ? `<small>${esc(track.artist)}</small>` : '<small>Artist not provided</small>'}</span>
+         <span class="suggestion-score">${Math.round(score * 100)}% similar</span>
+         <span class="suggestion-use">Use this match →</span>
+       </button>`).join('')}</div>`
+    : '';
   $('trackList').innerHTML = tracks.length
-    ? tracks.map((t, i) => `<div class="track-row${t.url ? ' done' : ''}">
-        <span class="track-number">${i + 1}</span>
-        <div class="track-details"><div class="track-title">${esc(t.title)}</div>${t.url ? `<span class="track-url" title="${esc(t.url)}">${esc(t.url)}</span>` : ''}</div>
-        <span class="track-status">${t.url ? '✓ LINKED' : 'NEEDS URL'}</span>
-        <button class="track-select-btn" type="button" data-track="${esc(String(t.id))}">Select for URL</button>
-      </div>`).join('')
-    : '<div class="batch-empty">Upload a plain-text list (one song per line) or CSV with a title/song/track column. Paste YouTube links on the left; matched tracks will be checked off here.</div>';
+    ? (() => {
+        const query = normalizedTitle($('trackSearch').value);
+        const filter = $('trackFilter').value;
+        const visible = tracks.map((track, index) => ({ track, index })).filter(({ track }) => {
+          if (filter === 'pending' && track.url) return false;
+          if (filter === 'linked' && !track.url) return false;
+          return !query || normalizedTitle([track.title, track.artist, track.url].filter(Boolean).join(' ')).includes(query);
+        });
+        $('trackResultCount').textContent = `Showing ${visible.length} of ${tracks.length} tracks`;
+        return visible.length
+          ? visible.map(({ track, index }) => `<div class="track-row${track.url ? ' done' : ''}">
+              <span class="track-number">${index + 1}</span>
+              <div class="track-details"><div class="track-title">${esc(track.title)}</div>${track.artist ? `<div class="track-artist">${esc(track.artist)}</div>` : ''}${track.url ? `<span class="track-url" title="${esc(track.url)}">${esc(track.url)}</span>` : ''}</div>
+              <span class="track-status">${track.url ? '✓ LINKED' : 'NEEDS URL'}</span>
+              <button class="track-select-btn" type="button" data-track="${esc(String(track.id))}">${track.url ? 'Replace URL' : 'Select for URL'}</button>
+            </div>`).join('')
+          : '<div class="batch-empty">No tracks match these search and filter settings.</div>';
+      })()
+    : '<div class="batch-empty">Upload a TXT list (one song per line) or CSV. Include separate title and artist columns to distinguish songs with the same name.</div>';
+  if (!tracks.length) $('trackResultCount').textContent = '';
+  renderCsvPreview();
+}
+
+function renderCsvPreview() {
+  const draft = S.csvDraft;
+  $('csvPreview').hidden = !draft;
+  if (!draft) return;
+  const titleIndex = Number($('csvTitleColumn').value);
+  const mappedArtistIndex = $('csvArtistColumn').value === '' ? -1 : Number($('csvArtistColumn').value);
+  const artistIndex = mappedArtistIndex === titleIndex ? -1 : mappedArtistIndex;
+  const count = draft.rows.filter(row => row[titleIndex]?.trim()).length;
+  const repeatedByArtist = new Map();
+  if (artistIndex >= 0) draft.rows.forEach(row => {
+    const title = normalizedTitle(row[titleIndex] || '');
+    const artist = normalizedTitle(row[artistIndex] || '');
+    if (!title || !artist) return;
+    if (!repeatedByArtist.has(title)) repeatedByArtist.set(title, new Set());
+    repeatedByArtist.get(title).add(artist);
+  });
+  const ambiguousNames = [...repeatedByArtist.values()].filter(artists => artists.size > 1).length;
+  $('csvPreviewSummary').textContent = `${draft.rows.length} rows detected · ${count} tracks will be imported.${ambiguousNames ? ` ${ambiguousNames} repeated title${ambiguousNames === 1 ? ' has' : 's have'} different artists; artist matching is enabled.` : ''}`;
+  $('importCsvBtn').disabled = !count;
+  $('importCsvBtn').textContent = `Import ${count} track${count === 1 ? '' : 's'}`;
+  $('csvPreviewHead').innerHTML = `<tr><th>Title preview</th><th>Artist preview</th></tr>`;
+  $('csvPreviewRows').innerHTML = draft.rows.slice(0, 5).map(row => `<tr><td>${esc(row[titleIndex] || '')}</td><td>${esc(artistIndex < 0 ? '' : row[artistIndex] || '')}</td></tr>`).join('');
 }
 
 function parseCsv(text) {
   const firstLine = text.split(/\r?\n/, 1)[0] || '';
-  const delimiter = firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',';
+  const delimiter = [',', ';', '\t'].map(char => ({ char, count: [...firstLine].filter(c => c === char).length }))
+    .sort((a, b) => b.count - a.count)[0].char;
   const rows = [];
   let row = [], field = '', quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -268,21 +318,86 @@ function parseCsv(text) {
       row.push(field.trim()); rows.push(row); row = []; field = '';
     } else field += c;
   }
+  if (quoted) throw new Error('Unclosed quoted value in CSV.');
   if (field || row.length) { row.push(field.trim()); rows.push(row); }
   return rows;
 }
 
-function tracksFromFile(text, fileName) {
-  const clean = text.replace(/^\uFEFF/, '');
-  const rows = /\.txt$/i.test(fileName)
-    ? clean.split(/\r?\n/).map(line => [line.trim()]).filter(row => row[0])
-    : parseCsv(clean);
-  const header = rows[0] || [];
-  const titleIndex = /\.txt$/i.test(fileName) ? -1 : header.findIndex(cell => /^(title|song|track|name|music)(\s+(title|name))?$/i.test(cell.trim()));
-  const start = titleIndex >= 0 ? 1 : 0;
-  const column = titleIndex >= 0 ? titleIndex : 0;
-  return rows.slice(start).map(row => row[column]?.trim()).filter(Boolean)
-    .map(title => ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title, url: '' }));
+function isTitleHeader(value) {
+  return /^(video\s+)?(title|song|track|name|music)(\s*(title|name))?$/i.test(value.trim().replace(/[_-]+/g, ' '));
+}
+
+function isArtistHeader(value) {
+  return /^(?:(primary|main)\s+)?(artist(?:s|\(s\))?|performer|creator|band)(\s+name(s|\(s\))?)?$/i.test(value.trim().replace(/[_-]+/g, ' '));
+}
+
+function createTrack(title, artist = '') {
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title, artist, url: '' };
+}
+
+function csvDraftFromText(text) {
+  const rows = parseCsv(text.replace(/^\uFEFF/, ''));
+  if (!rows.length || !rows.some(row => row.some(cell => cell.trim()))) throw new Error('The CSV file contains no rows.');
+  const firstRow = rows[0];
+  const detectedTitle = firstRow.findIndex(isTitleHeader);
+  const detectedArtist = firstRow.findIndex(isArtistHeader);
+  const hasHeader = detectedTitle >= 0 || detectedArtist >= 0;
+  const width = rows.reduce((max, row) => Math.max(max, row.length), 0);
+  const headers = hasHeader
+    ? Array.from({ length: width }, (_, index) => firstRow[index]?.trim() || `Column ${index + 1}`)
+    : Array.from({ length: width }, (_, index) => `Column ${index + 1}`);
+  return {
+    headers,
+    rows: rows.slice(hasHeader ? 1 : 0),
+    titleIndex: detectedTitle >= 0 ? detectedTitle : 0,
+    artistIndex: detectedArtist >= 0 ? detectedArtist : hasHeader || width < 2 ? -1 : 1
+  };
+}
+
+function showCsvPreview(draft) {
+  S.csvDraft = draft;
+  $('csvTitleColumn').innerHTML = draft.headers.map((name, index) => `<option value="${index}">${esc(name)}</option>`).join('');
+  $('csvArtistColumn').innerHTML = `<option value="">No artist column</option>${draft.headers.map((name, index) => `<option value="${index}">${esc(name)}</option>`).join('')}`;
+  $('csvTitleColumn').value = String(draft.titleIndex);
+  $('csvArtistColumn').value = draft.artistIndex < 0 ? '' : String(draft.artistIndex);
+  renderBatch();
+}
+
+function importCsvDraft() {
+  const draft = S.csvDraft;
+  if (!draft) return;
+  const titleIndex = Number($('csvTitleColumn').value);
+  const mappedArtistIndex = $('csvArtistColumn').value === '' ? -1 : Number($('csvArtistColumn').value);
+  const artistIndex = mappedArtistIndex === titleIndex ? -1 : mappedArtistIndex;
+  const tracks = draft.rows.map(row => {
+    const title = row[titleIndex]?.trim();
+    return title ? createTrack(title, artistIndex < 0 ? '' : row[artistIndex]?.trim() || '') : null;
+  }).filter(Boolean);
+  if (!tracks.length) {
+    S.matchState = 'attention';
+    S.matchStatus = 'No song titles were found in the selected column. Choose another column.';
+    renderBatch();
+    return;
+  }
+  S.batchTracks = tracks;
+  S.selectedTrackId = tracks[0].id;
+  $('trackSearch').value = '';
+  $('trackFilter').value = 'all';
+  S.csvDraft = null;
+  S.lastLookupUrl = '';
+  S.matchState = 'success';
+  S.matchStatus = `Imported ${tracks.length} tracks. Paste a YouTube link to match by title and artist.`;
+  saveTracks();
+  if (S.batchMode) scheduleBatchMatch(S.res || { state: 'empty' });
+}
+
+function cancelCsvPreview() {
+  S.csvDraft = null;
+  $('trackFile').value = '';
+  S.matchState = 'idle';
+  S.matchStatus = 'CSV import cancelled; your current track list is unchanged.';
+  renderBatch();
+  if (S.batchMode && S.res?.state === 'ok') scheduleBatchMatch(S.res);
 }
 
 function normalizedTitle(value) {
@@ -291,23 +406,41 @@ function normalizedTitle(value) {
 }
 
 function titleTokens(value) {
-  const skip = new Set(['official', 'video', 'audio', 'lyrics', 'lyric', 'music', 'topic', 'visualizer', 'remastered', 'hd', '4k']);
+  const skip = new Set(['official', 'video', 'audio', 'lyrics', 'lyric', 'music', 'topic', 'visualizer', 'remastered', 'hd', '4k', 'the', 'a', 'an', 'and', 'of', 'with', 'feat', 'featuring', 'vs']);
   return normalizedTitle(value).split(/\s+/).filter(token => token && !skip.has(token));
 }
 
+function hasArtistCollision(track) {
+  const title = normalizedTitle(track.title);
+  const artists = new Set(S.batchTracks.filter(other => normalizedTitle(other.title) === title).map(other => normalizedTitle(other.artist || '')));
+  return artists.size > 1;
+}
+
+function artistCuePresent(track, videoTitle) {
+  const titleWords = new Set(titleTokens(track.title));
+  const artistWords = titleTokens(track.artist || '').filter(token => !titleWords.has(token));
+  const videoWords = new Set(titleTokens(videoTitle));
+  return artistWords.some(token => videoWords.has(token));
+}
+
 function bestTrackMatch(title) {
+  const scored = rankTrackMatches(title);
+  if (!scored.length || scored[0].score < 0.62) return null;
+  if (scored[1] && scored[0].score - scored[1].score < 0.12) return null;
+  if (hasArtistCollision(scored[0].track) && !artistCuePresent(scored[0].track, title)) return null;
+  return scored[0].track;
+}
+
+function rankTrackMatches(title) {
   const available = S.batchTracks.filter(t => !t.url);
   const videoTokens = new Set(titleTokens(title));
-  if (!videoTokens.size) return null;
-  const scored = available.map(track => {
-    const trackTokens = new Set(titleTokens(track.title));
+  if (!videoTokens.size) return [];
+  return available.map(track => {
+    const trackTokens = new Set(titleTokens([track.title, track.artist].filter(Boolean).join(' ')));
     if (!trackTokens.size) return { track, score: 0 };
     const overlap = [...trackTokens].filter(token => videoTokens.has(token)).length;
     return { track, score: 2 * overlap / (trackTokens.size + videoTokens.size) };
   }).sort((a, b) => b.score - a.score);
-  if (!scored.length || scored[0].score < 0.62) return null;
-  if (scored[1] && scored[0].score - scored[1].score < 0.12) return null;
-  return scored[0].track;
 }
 
 function saveTracks() {
@@ -323,7 +456,11 @@ function linkTrack(trackId, url, title) {
   S.selectedTrackId = S.batchTracks.find(t => !t.url)?.id || track.id;
   S.pendingUrl = '';
   S.lastLookupUrl = '';
-  S.matchStatus = title ? `Matched “${title}” to “${track.title}”.` : `Link assigned to “${track.title}”.`;
+  S.matchSuggestions = [];
+  S.matchState = 'success';
+  S.keepMatchStatusOnClear = true;
+  const trackName = [track.title, track.artist].filter(Boolean).join(' — ');
+  S.matchStatus = title ? `Matched “${title}” to “${trackName}”.` : `Link assigned to “${trackName}”.`;
   saveTracks();
 }
 
@@ -333,18 +470,31 @@ function scheduleBatchMatch(res) {
   if (!url) {
     S.pendingUrl = '';
     S.lastLookupUrl = '';
+    S.lookupTitle = '';
+    S.matchSuggestions = [];
+    const keepNotice = S.keepMatchStatusOnClear;
+    S.keepMatchStatusOnClear = false;
+    S.matchState = keepNotice ? 'success' : 'idle';
+    if (!keepNotice) S.matchStatus = S.batchTracks.length
+      ? 'Paste a YouTube URL to find a track.'
+      : 'Upload a list and paste a YouTube link.';
     S.lookupToken++;
     renderBatch();
     return;
   }
   S.pendingUrl = url;
   if (S.lastLookupUrl === url || !S.batchTracks.length) {
-    if (!S.batchTracks.length) S.matchStatus = 'Upload a track list before assigning links.';
+    if (!S.batchTracks.length) {
+      S.matchState = 'attention';
+      S.matchStatus = 'Upload a track list before assigning this link.';
+    }
     renderBatch();
     return;
   }
   S.lastLookupUrl = url;
   const token = ++S.lookupToken;
+  S.matchSuggestions = [];
+  S.matchState = 'checking';
   S.matchStatus = 'Checking the YouTube title for a likely match…';
   renderBatch();
   clearTimeout(matchTimer);
@@ -356,6 +506,7 @@ function scheduleBatchMatch(res) {
       if (!response.ok) throw new Error(`YouTube title lookup returned ${response.status}.`);
       const data = await response.json();
       if (token !== S.lookupToken || url !== S.pendingUrl) return;
+      S.lookupTitle = data.title || '';
       const match = bestTrackMatch(data.title || '');
       if (match) {
         S.selectedTrackId = match.id;
@@ -363,14 +514,24 @@ function scheduleBatchMatch(res) {
         $('urlIn').value = '';
         recompute();
       } else {
+        S.matchSuggestions = rankTrackMatches(data.title || '').filter(candidate => candidate.score >= 0.18).slice(0, 4);
+        S.matchState = 'attention';
+        const needsArtistCheck = S.matchSuggestions.some(({ track }) => hasArtistCollision(track) && !artistCuePresent(track, data.title || ''));
         S.matchStatus = data.title
-          ? `YouTube title: “${data.title}”. No confident match—select the right track and assign it.`
-          : 'Could not read the YouTube title. Select a track and assign the link.';
+          ? needsArtistCheck
+            ? 'This title appears under different artists, but YouTube did not identify one clearly. Check the artist before linking.'
+            : S.matchSuggestions.length
+            ? `YouTube title: “${data.title}”. Review the suggestions, or choose a track manually.`
+            : `YouTube title: “${data.title}”. No likely title match—choose a track manually.`
+          : 'Could not read the YouTube title. Choose the correct track manually.';
         renderBatch();
       }
     } catch {
       if (token !== S.lookupToken || url !== S.pendingUrl) return;
-      S.matchStatus = 'Could not read the YouTube title (network, CORS, or unavailable video). Select a track and assign the link.';
+      S.lookupTitle = '';
+      S.matchSuggestions = [];
+      S.matchState = 'attention';
+      S.matchStatus = 'Title lookup failed (network, CORS, or unavailable video). Choose the correct track manually.';
       renderBatch();
     } finally {
       clearTimeout(timeout);
@@ -437,20 +598,47 @@ $('batchModeBtn').onclick = () => {
 $('trackFile').addEventListener('change', async e => {
   const file = e.target.files[0];
   if (!file) return;
+  S.lookupToken++;
+  clearTimeout(matchTimer);
+  S.lastLookupUrl = '';
+  S.matchSuggestions = [];
   try {
-    const tracks = tracksFromFile(await file.text(), file.name);
-    S.batchTracks = tracks;
-    S.selectedTrackId = tracks.find(t => !t.url)?.id || tracks[0]?.id || '';
-    S.lastLookupUrl = '';
-    S.matchStatus = tracks.length ? `Loaded ${tracks.length} track${tracks.length === 1 ? '' : 's'} from ${file.name}.` : 'No track names found. Use one title per TXT line or a CSV title/song/track column.';
-    saveTracks();
-    if (S.batchMode) scheduleBatchMatch(S.res || { state: 'empty' });
+    const text = await file.text();
+    if (/\.csv$/i.test(file.name)) {
+      showCsvPreview(csvDraftFromText(text));
+      S.matchState = 'success';
+      S.matchStatus = 'Review the CSV columns and preview before importing.';
+      renderBatch();
+    } else {
+      const tracks = text.replace(/^\uFEFF/, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(title => createTrack(title));
+      S.batchTracks = tracks;
+      S.selectedTrackId = tracks[0]?.id || '';
+      $('trackSearch').value = '';
+      $('trackFilter').value = 'all';
+      S.csvDraft = null;
+      S.matchState = tracks.length ? 'success' : 'attention';
+      S.matchStatus = tracks.length ? `Loaded ${tracks.length} tracks from ${file.name}.` : 'No track names found in that TXT file.';
+      saveTracks();
+      if (S.batchMode) scheduleBatchMatch(S.res || { state: 'empty' });
+    }
   } catch {
-    S.matchStatus = 'Could not read that file. Please choose a plain-text TXT or CSV file.';
+    S.csvDraft = null;
+    S.matchState = 'attention';
+    S.matchStatus = 'Could not read that file. Check that it is a valid TXT or CSV file.';
     renderBatch();
   }
   e.target.value = '';
 });
+$('csvTitleColumn').addEventListener('change', () => {
+  if ($('csvArtistColumn').value === $('csvTitleColumn').value) $('csvArtistColumn').value = '';
+  renderCsvPreview();
+});
+$('csvArtistColumn').addEventListener('change', renderCsvPreview);
+$('importCsvBtn').onclick = importCsvDraft;
+$('cancelCsvPreview').onclick = cancelCsvPreview;
+$('cancelCsvImport').onclick = cancelCsvPreview;
+$('trackSearch').addEventListener('input', renderBatch);
+$('trackFilter').addEventListener('change', renderBatch);
 $('trackSelect').addEventListener('change', e => {
   S.selectedTrackId = e.target.value;
   renderBatch();
@@ -466,16 +654,31 @@ $('trackList').onclick = e => {
   if (!button) return;
   S.selectedTrackId = button.dataset.track;
   $('trackSelect').value = S.selectedTrackId;
-  if (S.pendingUrl) S.matchStatus = `Selected “${S.batchTracks.find(t => String(t.id) === String(S.selectedTrackId))?.title || 'track'}”. Assign the pasted link when ready.`;
+  if (S.pendingUrl) {
+    const track = S.batchTracks.find(t => String(t.id) === String(S.selectedTrackId));
+    S.matchStatus = `Selected “${[track?.title, track?.artist].filter(Boolean).join(' — ') || 'track'}”. Assign the pasted link when ready.`;
+  }
   renderBatch();
   $('urlIn').focus();
+};
+$('matchSuggestions').onclick = e => {
+  const button = e.target.closest('[data-suggest]');
+  if (!button || !S.pendingUrl) return;
+  linkTrack(button.dataset.suggest, S.pendingUrl, S.lookupTitle || '');
+  S.lookupTitle = '';
+  $('urlIn').value = '';
+  recompute();
 };
 $('clearListBtn').onclick = () => {
   S.batchTracks = [];
   S.selectedTrackId = '';
   S.pendingUrl = '';
   S.lastLookupUrl = '';
-  S.matchStatus = 'Upload a list and paste a YouTube link.';
+  S.lookupToken++;
+  S.matchSuggestions = [];
+  S.lookupTitle = '';
+  S.matchState = S.res?.state === 'ok' ? 'attention' : 'idle';
+  S.matchStatus = S.res?.state === 'ok' ? 'Upload a track list before assigning this link.' : 'Upload a list and paste a YouTube link.';
   saveTracks();
 };
 $('copyBatchBtn').onclick = async () => {
