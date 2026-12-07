@@ -244,7 +244,7 @@ function renderBatch() {
     ? tracks.map((t, i) => `<div class="track-row${t.url ? ' done' : ''}">
         <span class="track-number">${i + 1}</span>
         <div class="track-details"><div class="track-title">${esc(t.title)}</div>${t.url ? `<span class="track-url" title="${esc(t.url)}">${esc(t.url)}</span>` : ''}</div>
-        <span class="track-status">${t.url ? 'LINKED' : 'NEEDS URL'}</span>
+        <span class="track-status">${t.url ? '✓ LINKED' : 'NEEDS URL'}</span>
         <button class="track-select-btn" type="button" data-track="${esc(String(t.id))}">Select for URL</button>
       </div>`).join('')
     : '<div class="batch-empty">Upload a plain-text list (one song per line) or CSV with a title/song/track column. Paste YouTube links on the left; matched tracks will be checked off here.</div>';
@@ -368,7 +368,7 @@ function scheduleBatchMatch(res) {
           : 'Could not read the YouTube title. Select a track and assign the link.';
         renderBatch();
       }
-    } catch (error) {
+    } catch {
       if (token !== S.lookupToken || url !== S.pendingUrl) return;
       S.matchStatus = 'Could not read the YouTube title (network, CORS, or unavailable video). Select a track and assign the link.';
       renderBatch();
@@ -425,6 +425,12 @@ $('batchModeBtn').onclick = () => {
   S.batchMode = !S.batchMode;
   store.set('batchMode', S.batchMode);
   if (S.batchMode && S.res?.state === 'ok') S.lastLookupUrl = '';
+  if (!S.batchMode) {
+    S.lookupToken++;
+    S.pendingUrl = '';
+    S.lastLookupUrl = '';
+    clearTimeout(matchTimer);
+  }
   render();
   if (S.batchMode) scheduleBatchMatch(S.res || { state: 'empty' });
 };
