@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>yt-dlp command generator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="shell" id="shell">
+  <header class="header">
+    <h1 class="app-title">yt-dlp commands</h1>
+    <span class="app-mode" id="modeLabel">Single video</span>
+    <button class="btn-secondary mode-toggle" id="batchModeBtn" type="button" aria-pressed="false">Batch mode</button>
+    <div class="status-rail">
+      <div class="status"><span class="status-label">Rules on</span><span class="status-value" id="stRules">0</span></div>
+      <div class="status"><span class="status-label">Flags</span><span class="status-value" id="stFlags">0</span></div>
+      <div class="status accent"><span class="status-label">Removed</span><span class="status-value" id="stRemoved">0</span></div>
+    </div>
+    <div class="header-actions">
+      <button class="icon-btn" id="settingsBtn" title="Cleanup settings (T)" aria-label="Toggle settings">⚙</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="app-layout" id="appLayout">
+      <div class="app-content">
+        <div class="solver-layout">
+          <section class="panel left-panel scroll">
+            <div class="panel-title">1 · Link</div>
+            <label for="urlIn" class="field-label">Paste a YouTube link</label>
+            <input id="urlIn" class="text-in" type="text" placeholder="https://www.youtube.com/watch?v=…&amp;list=…" autocomplete="off" spellcheck="false" />
+            <div class="row">
+              <button class="btn-secondary" id="pasteBtn">Paste from clipboard</button>
+              <button class="btn-secondary" id="clearBtn">Clear</button>
+            </div>
+            <div class="clean-box" id="cleanBox">
+              <div class="field-label">Cleaned link</div>
+              <div class="clean-url" id="cleanUrl">Nothing yet. Paste a link above.</div>
+              <div class="removed-list" id="removedList"></div>
+            </div>
+            <div class="batch-link" id="batchLink" hidden>
+              <div class="field-label">Match this link to a track</div>
+              <select id="trackSelect" class="text-in" aria-label="Track to link"></select>
+              <button class="btn-primary" id="linkTrackBtn" type="button" disabled>Assign link</button>
+              <p class="hint" id="matchStatus" aria-live="polite">Upload a list and paste a YouTube link.</p>
+            </div>
+
+            <div class="panel-title spaced">2 · Options</div>
+            <div class="field-label">Flags</div>
+            <div class="chips" id="flagChips"></div>
+
+            <label class="field-label" for="outDir">Save to folder</label>
+            <input id="outDir" class="text-in" type="text" placeholder="e.g. ~/Videos (optional)" spellcheck="false" />
+
+            <label class="field-label" for="tmpl">Filename template</label>
+            <div class="select-wrap"><select id="tmpl"></select></div>
+
+            <label class="field-label" for="cookies">Cookies from browser</label>
+            <div class="select-wrap"><select id="cookies">
+              <option value="">None</option><option>firefox</option><option>chrome</option><option>edge</option><option>brave</option><option>safari</option>
+            </select></div>
+
+            <label class="field-label" for="rate">Limit speed</label>
+            <input id="rate" class="text-in" type="text" placeholder="e.g. 2M (optional)" spellcheck="false" />
+
+            <div class="two">
+              <div><label class="field-label" for="tStart">Clip start</label><input id="tStart" class="text-in" placeholder="00:01:30" /></div>
+              <div><label class="field-label" for="tEnd">Clip end</label><input id="tEnd" class="text-in" placeholder="00:02:45" /></div>
+            </div>
+
+            <label class="field-label" for="extra">Extra arguments</label>
+            <input id="extra" class="text-in" type="text" placeholder="--your-flag value" spellcheck="false" />
+          </section>
+
+          <section class="panel right-panel scroll">
+            <div id="singlePanel">
+              <div class="panel-title">Command</div>
+              <div class="cmd-wrap">
+                <pre class="cmd" id="cmdOut" aria-live="polite"></pre>
+                <div class="row">
+                  <button class="btn-primary" id="copyBtn">Copy command</button>
+                </div>
+                <div class="row cmd-opts">
+                  <label class="toggle"><input type="checkbox" id="optMulti" /><span class="sw"></span>Multi-line</label>
+                  <label class="toggle"><input type="checkbox" id="optWin" /><span class="sw"></span>Windows quoting</label>
+                </div>
+              </div>
+
+              <div class="panel-title spaced">Presets</div>
+              <input id="presetSearch" class="text-in" type="text" placeholder="Filter presets…" aria-label="Filter presets" />
+              <div id="presetList"></div>
+            </div>
+            <div id="batchPanel" hidden>
+              <div class="batch-head">
+                <div>
+                  <div class="panel-title">Track list</div>
+                  <p class="hint" id="batchSummary">Upload a TXT or CSV file with one track per row.</p>
+                </div>
+                <label class="btn-secondary upload-label" for="trackFile">Upload list</label>
+                <input id="trackFile" type="file" accept=".txt,.csv,text/plain,text/csv" />
+              </div>
+              <div class="batch-actions">
+                <button class="btn-secondary" id="clearListBtn" type="button">Clear list</button>
+                <button class="btn-primary" id="copyBatchBtn" type="button" disabled>Copy command for linked tracks</button>
+              </div>
+              <pre class="cmd batch-command" id="batchCommand" aria-live="polite"></pre>
+              <div class="track-list" id="trackList" aria-live="polite"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <aside class="panel settings-side scroll" id="settingsSide" aria-label="Settings">
+        <div class="settings-head">
+          <div class="panel-title nomb">Settings</div>
+          <button class="icon-btn" id="closeSettings" aria-label="Close settings">✕</button>
+        </div>
+
+        <div class="field-label">Link cleanup</div>
+        <p class="hint">Each rule runs when you paste or edit a link. Turn off what you want to keep.</p>
+        <div id="ruleList"></div>
+
+        <label class="field-label" for="customParams">Extra parameters to remove</label>
+        <input id="customParams" class="text-in" type="text" placeholder="comma separated, e.g. gclid, fbclid" spellcheck="false" />
+
+        <div class="row">
+          <button class="btn-secondary" id="resetRules">Reset cleanup rules</button>
+        </div>
+
+        <div class="field-label spaced-s">Font size</div>
+        <div class="range-row">
+          <input type="range" id="fontScale" min="0.85" max="1.4" step="0.05" value="1" aria-label="Font size" />
+          <span class="range-val" id="fontVal">100%</span>
+        </div>
+        <p class="hint">Press <kbd>T</kbd> to toggle settings, <kbd>Esc</kbd> to close.</p>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="footer">Track lists stay in this browser. YouTube links may be checked for titles; copied commands are run by you.</footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
